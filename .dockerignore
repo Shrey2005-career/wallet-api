@@ -1,0 +1,12 @@
+# Allow only runtime source and dependency manifests into the build context.
+**
+!package.json
+!package-lock.json
+!src/
+!src/*.js
+!public/
+!public/index.html
+!public/wallet.css
+!public/wallet.js
+!sql/
+!sql/[0-9]*.sql

@@ -2,29 +2,43 @@
 
 An Express and PostgreSQL backend for creating wallets, reading balances, making deposits, and transferring integer paise. See [the API contract](docs/shared-contracts.md) for request and response examples.
 
-## Run locally
+## Start the complete application
 
-Use Node.js 22.9 or newer and a running Docker daemon with Compose in WSL. Run the following commands from PowerShell in the repository root. For a new checkout, create the local configuration first.
+Run the commands from the repository root with Docker and the Compose plugin installed. On Windows, use a WSL shell if Docker runs there. For a new checkout, copy `.env.example` to `.env` once (`Copy-Item .env.example .env` in PowerShell).
 
-```powershell
-Copy-Item .env.example .env
+Set `POSTGRES_PASSWORD` in `.env` to a local password. For an existing volume, use its existing password. For host development and tests, also replace the password placeholders in `DATABASE_URL` and `TEST_DATABASE_URL`; percent-encode special characters in those URLs. The containers receive the password at runtime.
+
+```sh
+docker compose up --build
 ```
 
-In `.env`, replace all three occurrences of `replace_with_local_password` with the same local password. Use a URL-safe password or percent-encode special characters in the two URLs. Compose creates the `wallet` and `wallet_test` databases when it initializes its volume. PostgreSQL listens on localhost port 5433.
+Open [Wallet Demo](http://localhost:3000/) once Express reports that it is listening. Compose waits for PostgreSQL to accept TCP connections. The app then applies the existing migrations before starting Express. Inside Compose it connects to `postgres:5432`. The host can reach PostgreSQL on `localhost:5433`.
+
+Press Ctrl+C to stop the foreground stack. To remove the containers and network while retaining the named `wallet-data` volume, run:
+
+```sh
+docker compose down
+```
+
+The next startup reuses accounts, balances and idempotency records. Compose initializes `wallet` and `wallet_test` when it creates a fresh database volume.
+
+## Develop with Node on the host
+
+Use Node.js 22.9 or newer. With the full stack stopped, start just the database from the repository root (`wsl docker compose up -d postgres` from PowerShell when Docker runs in WSL).
+
+```sh
+docker compose up -d postgres
+```
+
+Once PostgreSQL is healthy, run these commands on the host:
 
 ```powershell
 npm ci
-wsl docker compose up
-```
-
-Keep this terminal open so WSL stays active. Once PostgreSQL is ready, run the following in a second PowerShell terminal in the repository root.
-
-```powershell
 npm run migrate
 npm start
 ```
 
-Open [Wallet Demo](http://localhost:3000/) after starting the server. Express serves the frontend and API on the same port. Set `PORT` to override the default of 3000. Use `npm run dev` to start it with Nodemon. To stop the database while keeping its data, run `wsl docker compose stop`.
+Use `npm run dev` instead of `npm start` for Nodemon. The host process reads `PORT` from the environment and defaults to 3000.
 
 ## Try the demo
 
@@ -38,6 +52,8 @@ The application uses test money and has no authentication. Anyone with access to
 If a payment response is lost, check the balance before starting another payment. Submitting the same payment details in the same browser tab reuses its pending idempotency key, including after a reload. Use localhost or HTTPS for browser-generated request keys.
 
 ## Integration tests
+
+With PostgreSQL running, the host dependencies installed (`npm ci`), and `TEST_DATABASE_URL` pointing to `wallet_test`, run:
 
 ```powershell
 npm test
