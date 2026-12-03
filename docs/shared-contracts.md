@@ -15,10 +15,19 @@ Errors use `{"error":{"code":"INSUFFICIENT_FUNDS","message":"Balance is too low 
 
 | Status | Code | Meaning |
 | --- | --- | --- |
-| 400 | `INVALID_REQUEST` | Malformed JSON, invalid ID or amount, missing required field, or transfer to the same account |
+| 400 | `INVALID_REQUEST` | Malformed JSON, invalid ID, amount or idempotency key, missing required field, or transfer to the same account |
 | 404 | `ACCOUNT_NOT_FOUND` | A referenced account does not exist |
 | 409 | `INSUFFICIENT_FUNDS` | Source balance cannot cover the transfer |
 | 409 | `BALANCE_LIMIT_EXCEEDED` | Credit would exceed the supported balance |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | The key already belongs to a different logical request |
 | 500 | `INTERNAL_ERROR` | Unexpected server failure |
 
-Core writes have no idempotency guarantee. Submitting the same deposit or transfer twice can move money twice.
+## Idempotent deposits and transfers
+
+Send an optional `Idempotency-Key: <unique-key>` header on a deposit or transfer. Keys are case-sensitive, must contain 1–255 characters, and share one namespace across both endpoints. Omitting the header gives no idempotency guarantee. Repeating an unkeyed request can move money twice.
+
+The server fingerprints the validated operation type, account UUIDs in their respective roles, and amount in paise using SHA-256. UUID case and JSON field order do not affect the fingerprint. Reusing a key for different operation details returns 409 and leaves the original result intact.
+
+Concurrent requests with the same key wait for the first transaction to finish. After commit, matching requests receive the original HTTP status and JSON body. A deposit replays its balance at the time of the deposit, even if the balance has since changed. A successful transfer replays an empty 204. If the transaction rolls back, another request may claim the key.
+
+The server also stores and replays `ACCOUNT_NOT_FOUND`, `INSUFFICIENT_FUNDS`, and `BALANCE_LIMIT_EXCEEDED`. To try a previously rejected operation again after circumstances change, use a fresh key. Validation failures, unexpected server errors and transient database failures do not reserve a key. Records have no expiration policy.

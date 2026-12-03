@@ -3,8 +3,11 @@ const path = require('node:path');
 const { pool, transaction } = require('./db');
 
 async function migrate() {
-  const sql = await readFile(path.join(__dirname, '../sql/001_accounts.sql'), 'utf8');
-  await transaction(client => client.query(sql));
+  const files = ['001_accounts.sql', '002_idempotency.sql'];
+  const migrations = await Promise.all(files.map(file => readFile(path.join(__dirname, '../sql', file), 'utf8')));
+  await transaction(async client => {
+    for (const sql of migrations) await client.query(sql);
+  });
 }
 
 if (require.main === module) {

@@ -1,5 +1,6 @@
 const express = require('express');
 const wallet = require('./wallet');
+const { runWrite } = require('./idempotency');
 const { invalid } = require('./errors');
 
 const routes = express.Router();
@@ -23,6 +24,19 @@ function balanceResponse(row) {
   return { id: row.id, balancePaise: Number(balance) };
 }
 
+function idempotencyKey(req) {
+  const key = req.get('Idempotency-Key');
+  if (key !== undefined && (key.length === 0 || key.length > 255)) {
+    throw invalid('Idempotency-Key must contain between 1 and 255 characters.');
+  }
+  return key;
+}
+
+function sendWrite(res, { status, body }) {
+  if (status === 204) return res.status(status).end();
+  return res.status(status).json(body);
+}
+
 routes.post('/accounts', async (req, res) => {
   const name = req.body?.name;
   if (typeof name !== 'string' || !name.trim() || name.includes('\0')) throw invalid('Provide a nonblank name.');
@@ -34,16 +48,24 @@ routes.get('/accounts/:id/balance', async (req, res) => {
 });
 
 routes.post('/accounts/:id/deposits', async (req, res) => {
-  const updated = await wallet.deposit(accountId(req.params.id), amount(req.body?.amountPaise));
-  res.json(balanceResponse(updated));
+  const id = accountId(req.params.id);
+  const paise = amount(req.body?.amountPaise);
+  const result = await runWrite(idempotencyKey(req), ['deposit', id, paise], async client => ({
+    status: 200, body: balanceResponse(await wallet.deposit(id, paise, client))
+  }));
+  sendWrite(res, result);
 });
 
 routes.post('/transfers', async (req, res) => {
   const from = accountId(req.body?.fromAccountId);
   const to = accountId(req.body?.toAccountId);
   if (from === to) throw invalid('Choose two distinct accounts.');
-  await wallet.transfer(from, to, amount(req.body?.amountPaise));
-  res.status(204).end();
+  const paise = amount(req.body?.amountPaise);
+  const result = await runWrite(idempotencyKey(req), ['transfer', from, to, paise], async client => {
+    await wallet.transfer(from, to, paise, client);
+    return { status: 204, body: null };
+  });
+  sendWrite(res, result);
 });
 
 module.exports = routes;

@@ -2,7 +2,7 @@
 
 Use Express for HTTP, the Node PostgreSQL driver (`pg`) for parameterized SQL, and nodemon for local development. Implement the routes and error codes in [the shared contract](shared-contracts.md).
 
-## Proposed layout
+## Layout
 
 | Path | Responsibility |
 | --- | --- |
@@ -11,12 +11,14 @@ Use Express for HTTP, the Node PostgreSQL driver (`pg`) for parameterized SQL, a
 | `src/routes.js` | Validate request fields and format HTTP responses. |
 | `src/wallet.js` | Create accounts, read balances, deposit and transfer. Own transaction boundaries. |
 | `src/db.js` | Configure the connection pool from `DATABASE_URL`. |
+| `src/idempotency.js` | Claim a key, execute a wallet operation and store or replay its HTTP response. |
 | `sql/001_accounts.sql` | Create the users and wallets tables. |
+| `sql/002_idempotency.sql` | Create the shared deposit and transfer key table. |
 | `test/transfers.test.js` | Exercise the HTTP API against a dedicated PostgreSQL test database. |
 
 ## Storage and money movement
 
-Use two tables with snake_case column names.
+The account and wallet tables hold the ledger balances.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -32,7 +34,15 @@ For transfers, validate the input, then use PostgreSQL's default Read Committed 
 1. Begin a transaction. Lock both accounts with `SELECT id FROM wallets WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`. Every transfer takes locks in that same UUID order, including transfers in opposite directions. Require two rows.
 2. Debit with `UPDATE wallets SET balance_paise = balance_paise - $1, updated_at = now() WHERE id = $2 AND balance_paise >= $1 RETURNING id`. Zero rows means insufficient funds.
 3. Credit the destination with the same upper-bound guard as a deposit. Zero rows means the credit exceeds the balance limit.
-4. Commit before sending 204. Roll back on any rejection or failure before commit and release the connection in a finally block. A rejected credit must undo the debit.
+4. Commit before sending 204. For an unkeyed transfer, roll back the transaction on rejection or failure. The transaction helper releases the connection in a finally block and discards it if rollback fails.
+
+## Keyed writes
+
+Routes validate the optional `Idempotency-Key` header (1–255 characters) and request fields before claiming a key. The SHA-256 input is a JSON array with a fixed field order. Deposits use `["deposit", accountId, amountPaise]`. Transfers use `["transfer", fromAccountId, toAccountId, amountPaise]`. UUIDs are lowercase and amounts are validated integers.
+
+Under Read Committed, a transaction inserts the key and fingerprint into `idempotency_records` using `ON CONFLICT (key) DO NOTHING RETURNING key`. The primary key coordinates simultaneous claims across both routes. A competing insert waits for the owner. If the owner rolls back, the waiter can claim the key. If the owner commits, a separate SELECT sees the committed fingerprint, status and JSON body. Matching requests replay that response. A different fingerprint produces `409 IDEMPOTENCY_KEY_REUSED` and leaves the original record intact.
+
+The owner sets a savepoint after inserting the claim. Every wallet query and the final response update use the same checked-out connection. For a missing account, insufficient funds or a balance-limit rejection, the owner rolls back to the savepoint, undoing any debit, then stores the rejection. Successes store the original deposit balance or a 204 with a SQL NULL body. The outer transaction commits before the route sends the response. Unexpected failures roll back the entire transaction, including its claim. Records include a creation timestamp and have no expiration policy.
 
 ## Local development and tests
 
@@ -45,4 +55,4 @@ Use Supertest with the exported app and fresh accounts per test. All test amount
 | Accepted | Deposit 1000 into A, leave B empty, transfer 300 from A to B | 204, A has 700 and B has 300 |
 | Refused | Deposit 100 into A, leave B empty, request 101 from A to B | 409 with `INSUFFICIENT_FUNDS`, A still has 100 and B has 0 |
 
-Optional stretches are a named Docker volume for durable storage, transactionally recorded idempotency keys, and a concurrent transfer test. For the latter, race two transfers of 80 from one account funded with 100 to two empty recipients. Expect one success, one refusal, a source balance of 20, and a combined balance of 100.
+The concurrent transfer test races two transfers of 80 from one account funded with 100 to two empty recipients. It verifies one success, one refusal, a source balance of 20, and a combined balance of 100. Keyed-write tests also check concurrent duplicate deposits, replay after balances change, and rollback after a database error.

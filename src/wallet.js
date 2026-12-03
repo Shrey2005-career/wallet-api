@@ -19,21 +19,21 @@ async function createAccount(name) {
   });
 }
 
-async function readBalance(id) {
-  const result = await pool.query('SELECT id, balance_paise FROM wallets WHERE id = $1', [id]);
+async function readBalance(id, db = pool) {
+  const result = await db.query('SELECT id, balance_paise FROM wallets WHERE id = $1', [id]);
   if (!result.rowCount) throw missing();
   return result.rows[0];
 }
 
-async function deposit(id, amount) {
-  const result = await pool.query(creditSql, [amount, id]);
+async function deposit(id, amount, db = pool) {
+  const result = await db.query(creditSql, [amount, id]);
   if (result.rowCount) return result.rows[0];
-  await readBalance(id); // Throws ACCOUNT_NOT_FOUND if the wallet is missing.
+  await readBalance(id, db); // Throws ACCOUNT_NOT_FOUND if the wallet is missing.
   throw limit();
 }
 
-async function transfer(from, to, amount) {
-  await transaction(async client => {
+async function transfer(from, to, amount, connection) {
+  async function move(client) {
     const locked = await client.query(
       'SELECT id FROM wallets WHERE id IN ($1, $2) ORDER BY id FOR UPDATE', [from, to]
     );
@@ -44,7 +44,8 @@ async function transfer(from, to, amount) {
     if (!debit.rowCount) throw insufficient();
     const credit = await client.query(creditSql, [amount, to]);
     if (!credit.rowCount) throw limit();
-  });
+  }
+  return connection ? move(connection) : transaction(move);
 }
 
 module.exports = { createAccount, readBalance, deposit, transfer };

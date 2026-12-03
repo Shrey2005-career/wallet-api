@@ -148,3 +148,111 @@ test('self-transfer is invalid even when UUID case differs', async () => {
   await rejected(transfer(id, id.toUpperCase(), 1), 400, 'INVALID_REQUEST');
   await balance(id, 0);
 });
+
+test('idempotency: duplicate deposit replays the original balance', async () => {
+  const id = await account();
+  const key = randomUUID();
+  const original = await deposit(id, 500).set('Idempotency-Key', key).expect(200);
+  const replay = () => deposit(id.toUpperCase(), 500).set('Idempotency-Key', key).expect(200, original.body);
+  await replay();
+  await balance(id, 500);
+  await deposit(id, 200).set('Idempotency-Key', randomUUID()).expect(200);
+  await replay();
+  await balance(id, 700);
+});
+
+test('idempotency: duplicate transfer replays an empty 204', async () => {
+  const a = await account();
+  const b = await account();
+  const key = randomUUID();
+  await deposit(a, 1000).expect(200);
+  await transfer(a, b, 300).set('Idempotency-Key', key).expect(204, '');
+  await api.post('/transfers').set('Idempotency-Key', key)
+    .send({ amountPaise: 300, toAccountId: b, fromAccountId: a }).expect(204, '');
+  await balance(a, 700);
+  await balance(b, 300);
+});
+
+test('idempotency: concurrent duplicate deposits move money once', async () => {
+  const id = await account();
+  const key = randomUUID();
+  const send = () => deposit(id, 500).set('Idempotency-Key', key).expect(200, { id, balancePaise: 500 });
+  await Promise.all([send(), send()]);
+  await balance(id, 500);
+});
+
+test('idempotency: changing amount, account or operation conflicts with the original key', async () => {
+  const a = await account();
+  const b = await account();
+  const key = randomUUID();
+  const first = await deposit(a, 500).set('Idempotency-Key', key).expect(200);
+  for (const req of [deposit(a, 700), deposit(b, 500), transfer(a, b, 500)]) {
+    await rejected(req.set('Idempotency-Key', key), 409, 'IDEMPOTENCY_KEY_REUSED');
+  }
+  await deposit(a, 500).set('Idempotency-Key', key).expect(200, first.body);
+  await balance(a, 500);
+  await balance(b, 0);
+});
+
+test('idempotency: insufficient funds is replayed after funding', async () => {
+  const a = await account();
+  const b = await account();
+  const key = randomUUID();
+  const send = () => transfer(a, b, 100).set('Idempotency-Key', key);
+  const first = await send().expect(409);
+  assert.equal(first.body.error.code, 'INSUFFICIENT_FUNDS');
+  await deposit(a, 200).expect(200);
+  await send().expect(409, first.body);
+  await balance(a, 200);
+  await balance(b, 0);
+});
+
+test('idempotency: destination overflow undoes the debit and persists the rejection', async () => {
+  const a = await account();
+  const b = await account();
+  const key = randomUUID();
+  await deposit(a, 1).expect(200);
+  await deposit(b, Number.MAX_SAFE_INTEGER).expect(200);
+  const send = () => transfer(a, b, 1).set('Idempotency-Key', key);
+  const first = await send().expect(409);
+  assert.equal(first.body.error.code, 'BALANCE_LIMIT_EXCEEDED');
+  await balance(a, 1);
+  await balance(b, Number.MAX_SAFE_INTEGER);
+  await transfer(b, a, 1).expect(204);
+  await send().expect(409, first.body);
+  await balance(a, 2);
+  await balance(b, Number.MAX_SAFE_INTEGER - 1);
+});
+
+test('idempotency: missing accounts consume the key', async () => {
+  const key = randomUUID();
+  const id = randomUUID();
+  const first = await deposit(id, 1).set('Idempotency-Key', key).expect(404);
+  assert.equal(first.body.error.code, 'ACCOUNT_NOT_FOUND');
+  await deposit(id, 1).set('Idempotency-Key', key).expect(404, first.body);
+  await rejected(deposit(id, 2).set('Idempotency-Key', key), 409, 'IDEMPOTENCY_KEY_REUSED');
+});
+
+test('idempotency: invalid keys and invalid payloads are rejected before claiming', async () => {
+  const id = await account();
+  const key = randomUUID().padEnd(255, 'x');
+  for (const invalidKey of ['', key + 'x']) {
+    await rejected(deposit(id, 1).set('Idempotency-Key', invalidKey), 400, 'INVALID_REQUEST');
+  }
+  await rejected(deposit(id, 0).set('Idempotency-Key', key), 400, 'INVALID_REQUEST');
+  await deposit(id, 1).set('Idempotency-Key', key).expect(200, { id, balancePaise: 1 });
+});
+
+test('idempotency: unexpected database failure rolls back the balance and key', async () => {
+  const { runWrite } = require('../src/idempotency');
+  const wallet = require('../src/wallet');
+  const id = await account();
+  const key = randomUUID();
+  await assert.rejects(runWrite(key, ['deposit', id, 1], async client => {
+    await wallet.deposit(id, 1, client);
+    await client.query('SELECT 1 / 0');
+  }), { code: '22012' });
+  await balance(id, 0);
+  assert.equal((await pool.query('SELECT key FROM idempotency_records WHERE key = $1', [key])).rowCount, 0);
+  await deposit(id, 1).set('Idempotency-Key', key).expect(200, { id, balancePaise: 1 });
+});

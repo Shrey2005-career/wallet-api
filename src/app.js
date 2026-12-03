@@ -27,7 +27,7 @@ app.use((error, req, res, next) => {
     console.error(error);
     error = new ApiError(500, 'INTERNAL_ERROR', 'An unexpected error occurred.');
   }
-  res.status(error.status).json({ error: { code: error.code, message: error.message } });
+  res.status(error.status).json(error.responseBody());
 });
 
 module.exports = app;

@@ -4,6 +4,10 @@ class ApiError extends Error {
     this.status = status;
     this.code = code;
   }
+
+  responseBody() {
+    return { error: { code: this.code, message: this.message } };
+  }
 }
 
 const invalid = message => new ApiError(400, 'INVALID_REQUEST', message);
