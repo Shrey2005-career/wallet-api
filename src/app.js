@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('node:path');
 const routes = require('./routes');
 const { ApiError, invalid } = require('./errors');
 
@@ -18,6 +19,7 @@ function checkMoneyToken(key, value, context) {
 const app = express();
 app.use(express.json({ reviver: checkMoneyToken }));
 app.use(routes);
+app.use(express.static(path.join(__dirname, '../public')));
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (!(error instanceof ApiError) && error.status >= 400 && error.status < 500) {

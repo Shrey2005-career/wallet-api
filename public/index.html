@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103e35">
+  <title>Wallet Demo</title>
+  <link rel="stylesheet" href="/wallet.css">
+  <script src="/wallet.js" defer></script>
+</head>
+<body>
+  <header><div class="bar"><a href="#main" class="brand"><i aria-hidden="true"></i>Wallet Demo</a><span class="environment">Test money only</span></div></header>
+  <main id="main">
+    <div class="hero">
+      <div><h1>Wallet workspace</h1><p>Create accounts, check balances and move test rupees.</p></div>
+      <div class="art" aria-hidden="true"><i></i><i></i><i><b>₹</b></i></div>
+    </div>
+    <div class="grid">
+      <section><h2>Create account</h2>
+        <form id="create"><label>Account holder name<input name="name" autocomplete="off" placeholder="e.g. Asha Patel" required></label>
+          <button>Create account</button></form>
+        <div class="result" role="status"></div>
+        <div id="created" hidden><code></code><button type="button" class="secondary" id="copy">Copy ID</button></div>
+      </section>
+      <section><h2>Balance lookup</h2>
+        <form id="lookup"><label>Account ID<input name="account" placeholder="Enter account UUID" required></label>
+          <button>Check balance</button></form>
+        <div class="result" role="status"></div>
+      </section>
+      <section><h2>Deposit</h2>
+        <form id="deposit"><label>Account ID<input name="account" placeholder="Enter account UUID" required></label>
+          <label>Amount in rupees<span class="money"><span>₹</span><input name="amount" inputmode="decimal" placeholder="0.00" required></span></label>
+          <button>Deposit money</button></form>
+        <div class="result" role="status"></div>
+      </section>
+      <section><h2>Transfer</h2>
+        <form id="transfer"><label>Source account ID<input name="source" placeholder="Enter source UUID" required></label>
+          <label>Destination account ID<input name="destination" placeholder="Enter destination UUID" required></label>
+          <label>Amount in rupees<span class="money"><span>₹</span><input name="amount" inputmode="decimal" placeholder="0.00" required></span></label>
+          <button>Transfer money</button></form>
+        <div class="result" role="status"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

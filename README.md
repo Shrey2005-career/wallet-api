@@ -24,7 +24,18 @@ npm run migrate
 npm start
 ```
 
-The API listens on port 3000 by default. Use `npm run dev` to start it with Nodemon. To stop the database while keeping its data, run `wsl docker compose stop`.
+Open [Wallet Demo](http://localhost:3000/) after starting the server. Express serves the frontend and API on the same port. Set `PORT` to override the default of 3000. Use `npm run dev` to start it with Nodemon. To stop the database while keeping its data, run `wsl docker compose stop`.
+
+## Try the demo
+
+The application uses test money and has no authentication. Anyone with access to the server and an account ID can use that account.
+
+1. Enter a name under **Create account**. Copy the new account ID, then create a second account and keep its ID too.
+2. Paste the first ID into **Balance lookup** and check its initial ₹0.00 balance.
+3. Under **Deposit**, enter the first ID and `10.50`. The confirmed balance should be ₹10.50.
+4. Under **Transfer**, use the first ID as the source, the second as the destination, and enter `3.00`. The confirmation shows both refreshed balances, ₹7.50 and ₹3.00.
+
+If a payment response is lost, check the balance before starting another payment. Submitting the same payment details in the same browser tab reuses its pending idempotency key, including after a reload. Use localhost or HTTPS for browser-generated request keys.
 
 ## Integration tests
 
