@@ -1,0 +1,65 @@
+name: Wallet CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: wallet_ci
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U wallet_ci -d postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      PGPASSWORD: ci_only
+      TEST_DATABASE_URL: postgresql://wallet_ci@127.0.0.1:5432/wallet_test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Create the dedicated test database
+        run: psql -h 127.0.0.1 -U wallet_ci -d postgres -v ON_ERROR_STOP=1 -f sql/init-test-db.sql
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+    steps:
+      - name: Request Render deployment of the tested commit
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: |
+          if ! status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --max-time 30 --request POST --url-query "ref=$GITHUB_SHA" \
+              --url "$RENDER_DEPLOY_HOOK_URL"); then
+            echo "::error::Render deploy hook request failed."
+            exit 1
+          fi
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::Render deploy hook returned HTTP $status."
+            exit 1
+          fi

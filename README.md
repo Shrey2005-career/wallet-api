@@ -60,3 +60,15 @@ npm test
 ```
 
 The suite uses Supertest and real PostgreSQL transactions. It checks the connected database is named `wallet_test` before applying the schema. Each test creates fresh accounts. Test rows accumulate across runs. With an existing PostgreSQL installation, create separate development and test databases, set both URLs in `.env`, and skip the Compose command.
+
+## GitHub Actions and optional Render deployment
+
+**Wallet CI** runs on pushes to `main` and pull requests targeting `main`. Each run starts a temporary PostgreSQL 17 service with test-only credentials. After the health check passes, CI uses Node.js 22, installs the locked dependencies with `npm ci`, creates `wallet_test` with `sql/init-test-db.sql`, and runs `npm test`. The suite verifies the database name and applies the existing migrations.
+
+To enable deployment for a Git-backed Render service linked to this repository:
+
+1. In the Render service's **Settings → Deploy**, copy the **Deploy Hook** URL. Set **Auto-Deploy** to **Off** if this workflow should control when the service deploys.
+2. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**. Name it `RENDER_DEPLOY_HOOK_URL` and paste the URL as its value.
+3. After tests pass on a push to `main`, the workflow sends Render a POST request for that tested commit. Pull requests run tests only. Leaving the secret unset skips the hook step.
+
+To inspect a run, open the repository's **Actions → Wallet CI**, select the commit, and open the job logs. A failed HTTP request marks the deployment job as failed. A successful hook step means Render accepted the request. Check the service's **Events** in Render for the deployment outcome. [Render deploy hook documentation](https://render.com/docs/deploy-hooks)
